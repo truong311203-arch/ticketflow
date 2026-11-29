@@ -6,19 +6,24 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
+const defaultDevJWTSecret = "dev-secret-change-in-production-at-least-32-chars"
+
 // Config holds the application configuration parameters.
 type Config struct {
-	AppEnv          string
-	Port            string
-	ReadTimeout     time.Duration
-	WriteTimeout    time.Duration
-	IdleTimeout     time.Duration
-	ShutdownTimeout time.Duration
-	LogLevel        string
-	DB              DBConfig
+	AppEnv             string
+	Port               string
+	ReadTimeout        time.Duration
+	WriteTimeout       time.Duration
+	IdleTimeout        time.Duration
+	ShutdownTimeout    time.Duration
+	LogLevel           string
+	CORSAllowedOrigins []string
+	DB                 DBConfig
+	JWT                JWTConfig
 }
 
 // DBConfig holds PostgreSQL connection parameters.
@@ -32,16 +37,23 @@ type DBConfig struct {
 	Schema   string
 }
 
+// JWTConfig holds JWT signing and lifetime configuration.
+type JWTConfig struct {
+	Secret string
+	TTL    time.Duration
+}
+
 // Load loads configuration from environment variables with sensible defaults.
 func Load() (*Config, error) {
 	cfg := &Config{
-		AppEnv:          getEnv("APP_ENV", "development"),
-		Port:            getEnv("PORT", "8080"),
-		ReadTimeout:     getEnvDuration("SERVER_READ_TIMEOUT", 10*time.Second),
-		WriteTimeout:    getEnvDuration("SERVER_WRITE_TIMEOUT", 10*time.Second),
-		IdleTimeout:     getEnvDuration("SERVER_IDLE_TIMEOUT", 60*time.Second),
-		ShutdownTimeout: getEnvDuration("SERVER_SHUTDOWN_TIMEOUT", 15*time.Second),
-		LogLevel:        getEnv("LOG_LEVEL", "info"),
+		AppEnv:             getEnv("APP_ENV", "development"),
+		Port:               getEnv("PORT", "8080"),
+		ReadTimeout:        getEnvDuration("SERVER_READ_TIMEOUT", 10*time.Second),
+		WriteTimeout:       getEnvDuration("SERVER_WRITE_TIMEOUT", 10*time.Second),
+		IdleTimeout:        getEnvDuration("SERVER_IDLE_TIMEOUT", 60*time.Second),
+		ShutdownTimeout:    getEnvDuration("SERVER_SHUTDOWN_TIMEOUT", 15*time.Second),
+		LogLevel:           getEnv("LOG_LEVEL", "info"),
+		CORSAllowedOrigins: getEnvSlice("CORS_ALLOWED_ORIGINS", []string{"http://localhost:5173"}),
 		DB: DBConfig{
 			Host:     getEnv("DB_HOST", "localhost"),
 			Port:     getEnv("DB_PORT", "5432"),
@@ -50,6 +62,10 @@ func Load() (*Config, error) {
 			DBName:   getEnv("DB_NAME", "ticketflow_db"),
 			SSLMode:  getEnv("DB_SSLMODE", "disable"),
 			Schema:   getEnv("DB_SCHEMA", "core"),
+		},
+		JWT: JWTConfig{
+			Secret: getEnv("JWT_SECRET", defaultDevJWTSecret),
+			TTL:    getEnvDuration("JWT_TTL", 24*time.Hour),
 		},
 	}
 
@@ -129,6 +145,18 @@ func (c *Config) validate() error {
 		return fmt.Errorf("APP_ENV must be one of [development, staging, production, test], got: %s", c.AppEnv)
 	}
 
+	if c.JWT.Secret == "" {
+		return fmt.Errorf("JWT_SECRET must not be empty")
+	}
+	if c.IsProduction() {
+		if c.JWT.Secret == defaultDevJWTSecret || len(c.JWT.Secret) < 32 {
+			return fmt.Errorf("JWT_SECRET must be a non-default secret of at least 32 characters in production")
+		}
+	}
+	if c.JWT.TTL <= 0 {
+		return fmt.Errorf("JWT_TTL must be positive, got: %s", c.JWT.TTL)
+	}
+
 	return nil
 }
 
@@ -149,4 +177,24 @@ func getEnvDuration(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return d
+}
+
+func getEnvSlice(key string, fallback []string) []string {
+	val := os.Getenv(key)
+	if val == "" {
+		return fallback
+	}
+
+	parts := strings.Split(val, ",")
+	result := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	if len(result) == 0 {
+		return fallback
+	}
+	return result
 }

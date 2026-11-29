@@ -3,7 +3,8 @@
 APP_NAME := ticketflow-api
 CMD_DIR := ./cmd/api
 BUILD_DIR := ./bin
-
+MIGRATIONS_DIR := ./migrations
+DB_URL ?= postgres://ticketflow_user:ticketflow_secret@localhost:5432/ticketflow_db?sslmode=disable
 ifeq ($(OS),Windows_NT)
 	BINARY := $(BUILD_DIR)/$(APP_NAME).exe
 else
@@ -36,6 +37,10 @@ tidy: ## Tidy and verify Go modules
 clean: ## Clean build artifacts and coverage files
 	@if exist bin rmdir /s /q bin 2>nul || rm -rf bin 2>/dev/null || true
 	@del /f /q coverage.out 2>nul || rm -f coverage.out 2>/dev/null || true
+migrate-up: ## Run database migrations
+	goose -dir $(MIGRATIONS_DIR) postgres "$(DB_URL)" up
+migrate-down: ## Rollback database migrations
+	goose -dir $(MIGRATIONS_DIR) postgres "$(DB_URL)" down
 
 help: ## Show this help message
 	@echo Usage: make [target]

@@ -11,7 +11,14 @@ import (
 	"github.com/ticketflow/ticketflow/internal/config"
 	"github.com/ticketflow/ticketflow/internal/handler"
 	"github.com/ticketflow/ticketflow/internal/middleware"
+	"github.com/ticketflow/ticketflow/internal/usecase"
 )
+
+type Dependencies struct {
+	DB           handler.DBPinger
+	TokenManager usecase.TokenManager
+	AuthHandler  *handler.AuthHandler
+}
 
 // Server wraps the HTTP server and engine.
 type Server struct {
@@ -22,7 +29,10 @@ type Server struct {
 }
 
 // NewServer initializes the HTTP server, engine, middlewares, and routes.
-func NewServer(cfg *config.Config, logger *slog.Logger, db handler.DBPinger) *Server {
+func NewServer(cfg *config.Config, logger *slog.Logger, deps *Dependencies) *Server {
+	if deps == nil {
+		deps = &Dependencies{}
+	}
 	if cfg.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	} else if cfg.AppEnv == "test" {
@@ -34,9 +44,10 @@ func NewServer(cfg *config.Config, logger *slog.Logger, db handler.DBPinger) *Se
 	engine := gin.New()
 	engine.Use(middleware.StructuredLogger(logger))
 	engine.Use(middleware.Recovery(logger))
+	engine.Use(middleware.CORS(cfg.CORSAllowedOrigins))
 
 	// Register root health and readiness probes
-	healthHdl := handler.NewHealthHandler(cfg, db)
+	healthHdl := handler.NewHealthHandler(cfg, deps.DB)
 	engine.GET("/healthz", healthHdl.Healthz)
 	engine.GET("/livez", healthHdl.Livez)
 
@@ -44,6 +55,17 @@ func NewServer(cfg *config.Config, logger *slog.Logger, db handler.DBPinger) *Se
 	v1 := engine.Group("/api/v1")
 	{
 		v1.GET("/health", healthHdl.Healthz)
+
+		if deps.AuthHandler != nil {
+			auth := v1.Group("/auth")
+			{
+				auth.POST("/register", deps.AuthHandler.Register)
+				auth.POST("/login", deps.AuthHandler.Login)
+				if deps.TokenManager != nil {
+					auth.GET("/me", middleware.Authenticate(deps.TokenManager), deps.AuthHandler.Me)
+				}
+			}
+		}
 	}
 
 	httpSrv := &http.Server{
@@ -91,7 +113,7 @@ func (s *Server) Run(ctx context.Context) error {
 		defer cancel()
 
 		if err := s.httpServer.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("forced server shutdown failed: %w", err)
+			return fmt.Errorf("Server shutdown gracefully failed: %w", err)
 		}
 
 		s.logger.Info("Server stopped cleanly")

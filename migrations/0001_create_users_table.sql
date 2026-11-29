@@ -1,3 +1,5 @@
+-- +goose Up
+-- +goose StatementBegin
 CREATE SCHEMA IF NOT EXISTS core;
 
 CREATE TABLE IF NOT EXISTS core.users (
@@ -8,3 +10,9 @@ CREATE TABLE IF NOT EXISTS core.users (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- +goose StatementEnd
+
+-- +goose Down
+-- +goose StatementBegin
+DROP TABLE IF EXISTS core.users;
+-- +goose StatementEnd

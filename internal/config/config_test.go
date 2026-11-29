@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -16,6 +17,7 @@ func clearConfigEnv(t *testing.T) {
 		"SERVER_IDLE_TIMEOUT",
 		"SERVER_SHUTDOWN_TIMEOUT",
 		"LOG_LEVEL",
+		"CORS_ALLOWED_ORIGINS",
 		"DB_HOST",
 		"DB_PORT",
 		"DB_USER",
@@ -23,6 +25,8 @@ func clearConfigEnv(t *testing.T) {
 		"DB_NAME",
 		"DB_SSLMODE",
 		"DB_SCHEMA",
+		"JWT_SECRET",
+		"JWT_TTL",
 	}
 	for _, k := range keys {
 		os.Unsetenv(k)
@@ -50,6 +54,11 @@ func TestLoadDefaults(t *testing.T) {
 		t.Errorf("expected IsProduction()=false for development environment")
 	}
 
+	expectedOrigins := []string{"http://localhost:5173"}
+	if !reflect.DeepEqual(cfg.CORSAllowedOrigins, expectedOrigins) {
+		t.Errorf("expected CORSAllowedOrigins=%v, got %v", expectedOrigins, cfg.CORSAllowedOrigins)
+	}
+
 	if cfg.DB.Host != "localhost" {
 		t.Errorf("expected DB.Host=localhost, got %s", cfg.DB.Host)
 	}
@@ -71,6 +80,13 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DB.Schema != "core" {
 		t.Errorf("expected DB.Schema=core, got %s", cfg.DB.Schema)
 	}
+
+	if cfg.JWT.Secret != defaultDevJWTSecret {
+		t.Errorf("expected default JWT secret, got %q", cfg.JWT.Secret)
+	}
+	if cfg.JWT.TTL != 24*time.Hour {
+		t.Errorf("expected JWT.TTL=24h, got %v", cfg.JWT.TTL)
+	}
 }
 
 func TestLoadEnvOverrides(t *testing.T) {
@@ -79,6 +95,7 @@ func TestLoadEnvOverrides(t *testing.T) {
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("PORT", "9090")
 	t.Setenv("SERVER_READ_TIMEOUT", "20s")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://ticketflow.vn, https://admin.ticketflow.vn")
 	t.Setenv("DB_HOST", "postgres")
 	t.Setenv("DB_PORT", "5433")
 	t.Setenv("DB_USER", "custom_user")
@@ -86,6 +103,8 @@ func TestLoadEnvOverrides(t *testing.T) {
 	t.Setenv("DB_NAME", "custom_db")
 	t.Setenv("DB_SSLMODE", "require")
 	t.Setenv("DB_SCHEMA", "auth")
+	t.Setenv("JWT_SECRET", "super-secret-production-key-with-at-least-32-chars")
+	t.Setenv("JWT_TTL", "2h")
 
 	cfg, err := Load()
 	if err != nil {
@@ -103,6 +122,11 @@ func TestLoadEnvOverrides(t *testing.T) {
 	}
 	if !cfg.IsProduction() {
 		t.Errorf("expected IsProduction()=true for production environment")
+	}
+
+	expectedOrigins := []string{"https://ticketflow.vn", "https://admin.ticketflow.vn"}
+	if !reflect.DeepEqual(cfg.CORSAllowedOrigins, expectedOrigins) {
+		t.Errorf("expected CORSAllowedOrigins=%v, got %v", expectedOrigins, cfg.CORSAllowedOrigins)
 	}
 
 	if cfg.DB.Host != "postgres" {
@@ -125,6 +149,12 @@ func TestLoadEnvOverrides(t *testing.T) {
 	}
 	if cfg.DB.Schema != "auth" {
 		t.Errorf("expected DB.Schema=auth, got %s", cfg.DB.Schema)
+	}
+	if cfg.JWT.Secret != "super-secret-production-key-with-at-least-32-chars" {
+		t.Errorf("unexpected JWT.Secret: %q", cfg.JWT.Secret)
+	}
+	if cfg.JWT.TTL != 2*time.Hour {
+		t.Errorf("expected JWT.TTL=2h, got %v", cfg.JWT.TTL)
 	}
 }
 
@@ -167,6 +197,33 @@ func TestValidateInvalidEnv(t *testing.T) {
 	}
 }
 
+func TestValidateJWTConfig(t *testing.T) {
+	t.Run("rejects default secret in production", func(t *testing.T) {
+		clearConfigEnv(t)
+		t.Setenv("APP_ENV", "production")
+		if _, err := Load(); err == nil {
+			t.Errorf("expected error when using default JWT secret in production")
+		}
+	})
+
+	t.Run("rejects short secret in production", func(t *testing.T) {
+		clearConfigEnv(t)
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("JWT_SECRET", "too-short")
+		if _, err := Load(); err == nil {
+			t.Errorf("expected error when using short JWT secret in production")
+		}
+	})
+
+	t.Run("rejects non-positive TTL", func(t *testing.T) {
+		clearConfigEnv(t)
+		t.Setenv("JWT_TTL", "-5m")
+		if _, err := Load(); err == nil {
+			t.Errorf("expected error for negative JWT_TTL")
+		}
+	})
+}
+
 func TestValidateEmptyDBFields(t *testing.T) {
 	testCases := []struct {
 		name   string
@@ -193,6 +250,10 @@ func TestValidateEmptyDBFields(t *testing.T) {
 					DBName:   "ticketflow_db",
 					SSLMode:  "disable",
 					Schema:   "core",
+				},
+				JWT: JWTConfig{
+					Secret: defaultDevJWTSecret,
+					TTL:    24 * time.Hour,
 				},
 			}
 			tc.mutate(cfg)

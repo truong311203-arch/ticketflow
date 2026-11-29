@@ -37,7 +37,7 @@ func TestHealthEndpointsE2E(t *testing.T) {
 
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	srv := server.NewServer(cfg, logger, &mockPinger{})
+	srv := server.NewServer(cfg, logger, &server.Dependencies{DB: &mockPinger{}})
 
 	// Spin up a live local HTTP test server
 	ts := httptest.NewServer(srv.Engine())
@@ -131,7 +131,7 @@ func TestHealthEndpointsE2E_DBDown(t *testing.T) {
 
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	srv := server.NewServer(cfg, logger, &mockPinger{err: errors.New("connection refused")})
+	srv := server.NewServer(cfg, logger, &server.Dependencies{DB: &mockPinger{err: errors.New("connection refused")}})
 
 	ts := httptest.NewServer(srv.Engine())
 	defer ts.Close()

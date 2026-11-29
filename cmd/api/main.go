@@ -9,8 +9,11 @@ import (
 	"syscall"
 
 	"github.com/ticketflow/ticketflow/internal/config"
+	"github.com/ticketflow/ticketflow/internal/handler"
 	"github.com/ticketflow/ticketflow/internal/infrastructure/postgres"
+	"github.com/ticketflow/ticketflow/internal/infrastructure/security"
 	"github.com/ticketflow/ticketflow/internal/server"
+	"github.com/ticketflow/ticketflow/internal/usecase"
 )
 
 func main() {
@@ -46,7 +49,10 @@ func run() error {
 		return fmt.Errorf("failed to connect to database: %w", err)
 	}
 	defer dbPool.Close()
-
+	userRepo := postgres.NewUserRepo(dbPool)
+	tokenManager := security.NewJWTManager(cfg.JWT.Secret, cfg.JWT.TTL)
+	authUseCase := usecase.NewAuthUseCase(userRepo, tokenManager)
+	authHandler := handler.NewAuthHandler(authUseCase)
 	logger.Info("Connected to PostgreSQL",
 		slog.String("host", cfg.DB.Host),
 		slog.String("port", cfg.DB.Port),
@@ -55,7 +61,11 @@ func run() error {
 	)
 
 	// 5. Initialize and run HTTP server
-	srv := server.NewServer(cfg, logger, dbPool)
+	srv := server.NewServer(cfg, logger, &server.Dependencies{
+		DB:           dbPool,
+		TokenManager: tokenManager,
+		AuthHandler:  authHandler,
+	})
 	if err := srv.Run(ctx); err != nil {
 		return fmt.Errorf("server error: %w", err)
 	}
