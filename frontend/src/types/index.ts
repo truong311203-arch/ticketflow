@@ -1,6 +1,7 @@
 export type UserRole = "CUSTOMER" | "ADMIN";
 
 export interface AuthSession {
+  id: number;
   email: string;
   role: UserRole;
   token: string;

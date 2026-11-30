@@ -298,3 +298,161 @@ func TestNewServerAuthAndCORSRoutes(t *testing.T) {
 		}
 	})
 }
+
+type stubServerEventRepo struct {
+	events map[int64]*domain.Event
+	nextID int64
+}
+
+func newStubServerEventRepo() *stubServerEventRepo {
+	return &stubServerEventRepo{
+		events: make(map[int64]*domain.Event),
+		nextID: 1,
+	}
+}
+
+func (r *stubServerEventRepo) Create(_ context.Context, event *domain.Event) error {
+	event.ID = r.nextID
+	r.nextID++
+	copied := *event
+	r.events[event.ID] = &copied
+	return nil
+}
+
+func (r *stubServerEventRepo) GetByID(_ context.Context, id int64) (*domain.Event, error) {
+	e, ok := r.events[id]
+	if !ok {
+		return nil, domain.ErrEventNotFound
+	}
+	copied := *e
+	return &copied, nil
+}
+
+func (r *stubServerEventRepo) List(_ context.Context, filter usecase.EventListFilter) ([]*domain.Event, int64, error) {
+	out := make([]*domain.Event, 0)
+	for _, e := range r.events {
+		if filter.Status != "" && e.Status != filter.Status {
+			continue
+		}
+		copied := *e
+		out = append(out, &copied)
+	}
+	return out, int64(len(out)), nil
+}
+
+func (r *stubServerEventRepo) Update(_ context.Context, event *domain.Event) error {
+	if _, ok := r.events[event.ID]; !ok {
+		return domain.ErrEventNotFound
+	}
+	copied := *event
+	r.events[event.ID] = &copied
+	return nil
+}
+
+func TestNewServerEventRoutesRBAC(t *testing.T) {
+	cfg := &config.Config{
+		AppEnv:          "test",
+		Port:            "8080",
+		ReadTimeout:     5 * time.Second,
+		WriteTimeout:    5 * time.Second,
+		IdleTimeout:     10 * time.Second,
+		ShutdownTimeout: 5 * time.Second,
+	}
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+	tm := security.NewJWTManager("test-secret-key-at-least-32-chars", time.Hour)
+	eventHdl := handler.NewEventHandler(usecase.NewEventUseCase(newStubServerEventRepo()))
+
+	srv := NewServer(cfg, logger, &Dependencies{
+		DB:           &mockPinger{},
+		TokenManager: tm,
+		EventHandler: eventHdl,
+	})
+
+	customerToken, err := tm.GenerateToken(&domain.User{ID: 10, Email: "cust@ticketflow.dev", Role: domain.RoleCustomer})
+	if err != nil {
+		t.Fatalf("failed to generate customer token: %v", err)
+	}
+	adminToken, err := tm.GenerateToken(&domain.User{ID: 1, Email: "admin@ticketflow.dev", Role: domain.RoleAdmin})
+	if err != nil {
+		t.Fatalf("failed to generate admin token: %v", err)
+	}
+
+	createBody := `{
+		"name": "TicketFlow Summit",
+		"city": "TP.HCM",
+		"venue": "GEM Center",
+		"price": 300000,
+		"total_quantity": 50,
+		"status": "PUBLISHED",
+		"start_time": "2026-12-20T19:00:00Z",
+		"end_time": "2026-12-20T22:00:00Z"
+	}`
+
+	t.Run("public GET /api/v1/events returns 200 without token", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/api/v1/events", nil)
+		srv.Engine().ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", w.Code)
+		}
+	})
+
+	t.Run("POST /api/v1/events rejects missing token with 401", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/events", bytes.NewBufferString(createBody))
+		req.Header.Set("Content-Type", "application/json")
+		srv.Engine().ServeHTTP(w, req)
+
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 Unauthorized, got %d", w.Code)
+		}
+	})
+
+	t.Run("POST /api/v1/events rejects CUSTOMER role with 403", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/events", bytes.NewBufferString(createBody))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+customerToken)
+		srv.Engine().ServeHTTP(w, req)
+
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d (%s)", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("POST /api/v1/events allows ADMIN role and returns 201", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/events", bytes.NewBufferString(createBody))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		srv.Engine().ServeHTTP(w, req)
+
+		if w.Code != http.StatusCreated {
+			t.Fatalf("expected 201 Created, got %d (%s)", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("PATCH /api/v1/events/1 rejects CUSTOMER with 403 and allows ADMIN with 200", func(t *testing.T) {
+		wCust := httptest.NewRecorder()
+		reqCust, _ := http.NewRequest(http.MethodPatch, "/api/v1/events/1", bytes.NewBufferString(`{"price":350000}`))
+		reqCust.Header.Set("Content-Type", "application/json")
+		reqCust.Header.Set("Authorization", "Bearer "+customerToken)
+		srv.Engine().ServeHTTP(wCust, reqCust)
+		if wCust.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for CUSTOMER, got %d", wCust.Code)
+		}
+
+		wAdmin := httptest.NewRecorder()
+		reqAdmin, _ := http.NewRequest(http.MethodPatch, "/api/v1/events/1", bytes.NewBufferString(`{"price":350000}`))
+		reqAdmin.Header.Set("Content-Type", "application/json")
+		reqAdmin.Header.Set("Authorization", "Bearer "+adminToken)
+		srv.Engine().ServeHTTP(wAdmin, reqAdmin)
+		if wAdmin.Code != http.StatusOK {
+			t.Fatalf("expected 200 for ADMIN, got %d (%s)", wAdmin.Code, wAdmin.Body.String())
+		}
+	})
+}

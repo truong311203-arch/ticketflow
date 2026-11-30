@@ -123,4 +123,11 @@ var (
 
 	// TOTP (Time-based One-Time Password) errors
 	ErrTOTPInvalid = errors.New("invalid TOTP code")
+
+	// Event-related errors
+	ErrEventNotFound        = errors.New("event not found")
+	ErrInvalidEventTime     = errors.New("end time must be after start time")
+	ErrInvalidEventStatus   = errors.New("invalid event status")
+	ErrInvalidEventPrice    = errors.New("event price cannot be negative")
+	ErrInvalidEventQuantity = errors.New("invalid event ticket quantity")
 )

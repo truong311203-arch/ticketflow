@@ -393,3 +393,36 @@ code {
 .hidden {
   display: none;
 }
+
+.error-banner {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+  font-size: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.link-btn {
+  background: none;
+  border: none;
+  color: #a5b4fc;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.verified-status {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: #86efac;
+}
+
+.error-text {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: #fca5a5;
+}

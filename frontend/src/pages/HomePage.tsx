@@ -1,12 +1,39 @@
 import { useEffect, useState } from "react";
+import { ApiError, fetchMeRequest, type MeResponse } from "../api";
 import { Navbar } from "../components/Navbar";
 import { useAuth } from "../context/AuthContext";
 import { MOCK_EVENTS } from "../data/mockEvents";
 import type { EventItem } from "../types";
 
 export function HomePage() {
-  const { session } = useAuth();
+  const { session, logout } = useAuth();
+  const [verifiedMe, setVerifiedMe] = useState<MeResponse | null>(null);
+  const [meError, setMeError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!session?.token) return;
+    let active = true;
+
+    fetchMeRequest(session.token)
+      .then((me) => {
+        if (!active) return;
+        setVerifiedMe(me);
+        setMeError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          logout();
+          return;
+        }
+        setMeError(err instanceof Error ? err.message : "Lỗi xác thực /auth/me");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [session?.token, logout]);
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -15,7 +42,7 @@ export function HomePage() {
   }, [toastMsg]);
 
   const handleSelectEvent = (evt: EventItem) => {
-    setToastMsg(`[Mock] Đã chọn "${evt.title}". Sẽ gắn API thật ở bước sau!`);
+    setToastMsg(`[Events Mock] Đã chọn "${evt.title}". Sẽ gắn API Events ở Chặng 1!`);
   };
 
   return (
@@ -27,13 +54,18 @@ export function HomePage() {
           <div>
             <h2>Khám phá sự kiện nổi bật</h2>
             <p>
-              Danh sách dưới đây đang dùng <strong>Mock Data</strong>. Sau khi
-              hoàn thiện Auth &amp; JWT ở Go Backend, trang này sẽ gọi API với
-              header <code>Authorization: Bearer &lt;token&gt;</code>.
+              Auth đã nối trực tiếp tới Go Backend (<code>/api/v1/auth/*</code>).
+              Danh sách sự kiện bên dưới đang dùng mock data cho tới Chặng 1.
             </p>
+            {verifiedMe && (
+              <p className="verified-status">
+                Đã xác thực qua <code>GET /auth/me</code>: user_id #{verifiedMe.user_id} ({verifiedMe.role})
+              </p>
+            )}
+            {meError && <p className="error-text">Không gọi được /auth/me: {meError}</p>}
           </div>
           <div className="session-box">
-            <div className="session-label">Mock Token hiện tại:</div>
+            <div className="session-label">JWT Token hiện tại:</div>
             <code className="token-preview">{session?.token}</code>
           </div>
         </section>

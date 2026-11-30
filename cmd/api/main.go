@@ -53,6 +53,10 @@ func run() error {
 	tokenManager := security.NewJWTManager(cfg.JWT.Secret, cfg.JWT.TTL)
 	authUseCase := usecase.NewAuthUseCase(userRepo, tokenManager)
 	authHandler := handler.NewAuthHandler(authUseCase)
+	eventRepo := postgres.NewEventRepo(dbPool)
+	eventUseCase := usecase.NewEventUseCase(eventRepo)
+	eventHandler := handler.NewEventHandler(eventUseCase)
+
 	logger.Info("Connected to PostgreSQL",
 		slog.String("host", cfg.DB.Host),
 		slog.String("port", cfg.DB.Port),
@@ -65,6 +69,7 @@ func run() error {
 		DB:           dbPool,
 		TokenManager: tokenManager,
 		AuthHandler:  authHandler,
+		EventHandler: eventHandler,
 	})
 	if err := srv.Run(ctx); err != nil {
 		return fmt.Errorf("server error: %w", err)

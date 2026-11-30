@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/ticketflow/ticketflow/internal/config"
+	"github.com/ticketflow/ticketflow/internal/domain"
 	"github.com/ticketflow/ticketflow/internal/handler"
 	"github.com/ticketflow/ticketflow/internal/middleware"
 	"github.com/ticketflow/ticketflow/internal/usecase"
@@ -18,6 +19,7 @@ type Dependencies struct {
 	DB           handler.DBPinger
 	TokenManager usecase.TokenManager
 	AuthHandler  *handler.AuthHandler
+	EventHandler *handler.EventHandler
 }
 
 // Server wraps the HTTP server and engine.
@@ -63,6 +65,23 @@ func NewServer(cfg *config.Config, logger *slog.Logger, deps *Dependencies) *Ser
 				auth.POST("/login", deps.AuthHandler.Login)
 				if deps.TokenManager != nil {
 					auth.GET("/me", middleware.Authenticate(deps.TokenManager), deps.AuthHandler.Me)
+				}
+			}
+		}
+
+		if deps.EventHandler != nil {
+			events := v1.Group("/events")
+			{
+				events.GET("", deps.EventHandler.List)
+				events.GET("/:id", deps.EventHandler.GetByID)
+				if deps.TokenManager != nil {
+					adminEvents := events.Group("")
+					adminEvents.Use(
+						middleware.Authenticate(deps.TokenManager),
+						middleware.RequireRole(domain.RoleAdmin),
+					)
+					adminEvents.POST("", deps.EventHandler.Create)
+					adminEvents.PATCH("/:id", deps.EventHandler.Update)
 				}
 			}
 		}

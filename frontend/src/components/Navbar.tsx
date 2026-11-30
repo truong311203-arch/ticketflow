@@ -16,7 +16,7 @@ export function Navbar() {
         <div className="brand-inline">
           <span className="brand-badge">TF</span>
           <span className="brand-name">TicketFlow</span>
-          <span className="env-pill">MOCK DATA</span>
+          <span className="env-pill">LIVE AUTH</span>
         </div>
 
         <div className="user-menu">

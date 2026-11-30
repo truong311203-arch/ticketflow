@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
+import { loginRequest, registerRequest, type AuthResponse } from "../api";
 import type { AuthSession } from "../types";
 
 const SESSION_KEY = "ticketflow_auth_session";
@@ -6,7 +7,8 @@ const SESSION_KEY = "ticketflow_auth_session";
 interface AuthContextValue {
   session: AuthSession | null;
   isAuthenticated: boolean;
-  loginMock: (email: string) => void;
+  login: (email: string, password: string) => Promise<void>;
+  register: (email: string, password: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -26,17 +28,25 @@ function loadStoredSession(): AuthSession | null {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(() => loadStoredSession());
 
-  const loginMock = (email: string) => {
-    // TODO (Phase Auth): Thay đoạn mock này bằng lời gọi API:
-    // POST http://localhost:8080/api/v1/auth/login -> nhận về JWT token thật từ Go Backend
+  const saveSession = (res: AuthResponse) => {
     const nextSession: AuthSession = {
-      email: email.trim() || "demo@ticketflow.dev",
-      role: "CUSTOMER",
-      token: "mock-jwt-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+      id: res.user.id,
+      email: res.user.email,
+      role: res.user.role,
+      token: res.access_token,
     };
-
     localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
     setSession(nextSession);
+  };
+
+  const login = async (email: string, password: string) => {
+    const res = await loginRequest(email.trim(), password);
+    saveSession(res);
+  };
+
+  const register = async (email: string, password: string) => {
+    const res = await registerRequest(email.trim(), password);
+    saveSession(res);
   };
 
   const logout = () => {
@@ -49,7 +59,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         session,
         isAuthenticated: session !== null,
-        loginMock,
+        login,
+        register,
         logout,
       }}
     >
